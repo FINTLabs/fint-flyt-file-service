@@ -11,10 +11,9 @@ novari:
         authorized-client-ids: ${fint.sso.client-id}
 
 server:
-  error:
-    include-message: always
   tomcat:
-    max-swallow-size: ${novari.flyt.file-service.max-request-size}
+    # Read the rest of a rejected request, so the client gets 413 and not a broken connection.
+    max-swallow-size: -1
     max-http-form-post-size: ${novari.flyt.file-service.max-request-size}
 
 spring:
