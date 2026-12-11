@@ -5,20 +5,38 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
 import no.novari.flyt.files.domain.exception.FileNotFoundException
 import no.novari.flyt.files.domain.exception.FileStorageException
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
-import org.springframework.http.converter.HttpMessageNotReadableException
-import org.springframework.web.HttpRequestMethodNotSupportedException
-import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.context.request.ServletWebRequest
+import org.springframework.web.context.request.WebRequest
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.time.Instant
 
+/** Spring MVC's own exceptions, such as 413, 415 and a missing part, get their status from the base class. */
 @RestControllerAdvice
-class GlobalExceptionHandler {
+class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
     private val log = KotlinLogging.logger {}
+
+    override fun handleExceptionInternal(
+        ex: Exception,
+        body: Any?,
+        headers: HttpHeaders,
+        statusCode: HttpStatusCode,
+        request: WebRequest,
+    ): ResponseEntity<Any>? {
+        // For exceptions that are an ErrorResponse, the base class creates the body here, so add to its result.
+        val response = super.handleExceptionInternal(ex, body, headers, statusCode, request)
+        val problemDetail = response?.body as? ProblemDetail
+        if (problemDetail != null && request is ServletWebRequest) {
+            problemDetail.addPathAndTimestamp(request.request)
+        }
+        return response
+    }
 
     @ExceptionHandler(FileNotFoundException::class)
     fun handleFileNotFound(
@@ -33,13 +51,7 @@ class GlobalExceptionHandler {
         return buildResponse(HttpStatus.NOT_FOUND, "File not found", request)
     }
 
-    @ExceptionHandler(
-        IllegalArgumentException::class,
-        MethodArgumentNotValidException::class,
-        ConstraintViolationException::class,
-        HttpMessageNotReadableException::class,
-        MethodArgumentTypeMismatchException::class,
-    )
+    @ExceptionHandler(IllegalArgumentException::class, ConstraintViolationException::class)
     fun handleBadRequest(
         exception: Exception,
         request: HttpServletRequest,
@@ -50,19 +62,6 @@ class GlobalExceptionHandler {
             cause = exception
         }
         return buildResponse(HttpStatus.BAD_REQUEST, "Invalid request", request)
-    }
-
-    @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
-    fun handleMethodNotAllowed(
-        exception: HttpRequestMethodNotSupportedException,
-        request: HttpServletRequest,
-    ): ResponseEntity<ProblemDetail> {
-        log.atWarn {
-            message = "Method not allowed for path={}"
-            arguments = arrayOf(request.requestURI)
-            cause = exception
-        }
-        return buildResponse(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed", request)
     }
 
     @ExceptionHandler(FileStorageException::class)
@@ -102,8 +101,12 @@ class GlobalExceptionHandler {
     ): ResponseEntity<ProblemDetail> {
         val problemDetail = ProblemDetail.forStatusAndDetail(status, message)
         problemDetail.title = status.reasonPhrase
-        problemDetail.setProperty("path", request.requestURI)
-        problemDetail.setProperty("timestamp", Instant.now().toString())
+        problemDetail.addPathAndTimestamp(request)
         return ResponseEntity.status(status).body(problemDetail)
+    }
+
+    private fun ProblemDetail.addPathAndTimestamp(request: HttpServletRequest) {
+        setProperty("path", request.requestURI)
+        setProperty("timestamp", Instant.now().toString())
     }
 }

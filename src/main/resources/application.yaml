@@ -11,8 +11,6 @@ novari:
         authorized-client-ids: ${fint.sso.client-id}
 
 server:
-  error:
-    include-message: always
   tomcat:
     max-swallow-size: ${novari.flyt.file-service.max-request-size}
     max-http-form-post-size: ${novari.flyt.file-service.max-request-size}
