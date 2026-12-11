@@ -12,13 +12,14 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** Error statuses through a real Tomcat, which parses multipart and enforces the size limit. */
+/** Error statuses through a real Tomcat with the app's Tomcat settings, which parses multipart and enforces the size limit. */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     classes = [Application::class, ApplicationContextTest.KafkaListenerTestConfiguration::class],
@@ -26,19 +27,19 @@ import tools.jackson.databind.json.JsonMapper
         "spring.kafka.admin.auto-create=false",
         "spring.kafka.listener.auto-startup=false",
         "novari.flyt.file-service.max-request-size=1KB",
-        // Lets Tomcat read the whole oversized request, so the client gets the response and not a reset connection.
-        "server.tomcat.max-swallow-size=1MB",
     ],
 )
 @ActiveProfiles("local-staging")
 class ErrorStatusHttpTest(
     @param:LocalServerPort private val port: Int,
 ) {
-    private val restClient = RestClient.create()
+    // The gateways' transport, which sends the whole body before it reads the response.
+    private val restClient = RestClient.builder().requestFactory(HttpComponentsClientHttpRequestFactory()).build()
 
     @Test
-    fun `too large file gives 413`() {
-        val response = postMultipart(metadata = METADATA, file = ByteArray(2048) { 1 })
+    fun `file far above the limit gives 413`() {
+        // Over localhost, socket buffers hold a few MB, so a smaller file would hide a closed connection.
+        val response = postMultipart(metadata = METADATA, file = ByteArray(64 * 1024 * 1024) { 1 })
 
         assertThat(response.status).isEqualTo(HttpStatus.CONTENT_TOO_LARGE)
         assertProblemDetail(response, PATH)
@@ -57,6 +58,14 @@ class ErrorStatusHttpTest(
         val response = postMultipart(metadata = null, file = byteArrayOf(1))
 
         assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
+    }
+
+    @Test
+    fun `malformed multipart gives 400`() {
+        val response = exchange(HttpMethod.POST, PATH, MediaType.MULTIPART_FORM_DATA, "no parts")
+
+        assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertProblemDetail(response, PATH)
     }
 
     @Test

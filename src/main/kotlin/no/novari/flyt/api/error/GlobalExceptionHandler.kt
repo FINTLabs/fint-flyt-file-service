@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.time.Instant
 
@@ -51,7 +52,9 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         return buildResponse(HttpStatus.NOT_FOUND, "File not found", request)
     }
 
-    @ExceptionHandler(IllegalArgumentException::class, ConstraintViolationException::class)
+    // MultipartException is a multipart request the client formed wrongly. Its subclass
+    // MaxUploadSizeExceededException still gets 413 from the base class.
+    @ExceptionHandler(IllegalArgumentException::class, ConstraintViolationException::class, MultipartException::class)
     fun handleBadRequest(
         exception: Exception,
         request: HttpServletRequest,
