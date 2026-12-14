@@ -21,7 +21,10 @@ import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** Error statuses through a real Tomcat with the app's Tomcat settings, which parses multipart and enforces the size limit. */
+/**
+ * Error statuses through a real Tomcat, which parses multipart and enforces the size limit. The app's limits are
+ * scaled down to 1KB and a 32MB swallow size; [TomcatSwallowSizeTest] checks the default swallow size.
+ */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     classes = [Application::class, ApplicationContextTest.KafkaListenerTestConfiguration::class],
