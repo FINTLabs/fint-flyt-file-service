@@ -6,8 +6,8 @@ import jakarta.validation.ConstraintViolationException
 import no.novari.flyt.files.domain.exception.FileNotFoundException
 import no.novari.flyt.files.domain.exception.FileStorageException
 import org.apache.tomcat.util.http.fileupload.FileUploadException
+import org.apache.tomcat.util.http.fileupload.InvalidFileNameException
 import org.apache.tomcat.util.http.fileupload.MultipartStream
-import org.springframework.core.NestedExceptionUtils
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
@@ -19,6 +19,7 @@ import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
+import java.io.IOException
 import java.time.Instant
 
 /** Spring MVC's own exceptions, such as 413, 415 and a missing part, get their status from the base class. */
@@ -122,16 +123,24 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
     }
 
     /**
-     * True when the multipart parser rejected the request body itself. A failure to store the parts,
-     * such as a full disk or a missing upload folder, ends in a plain IOException and stays 500.
+     * True when the request body or its part headers are malformed. The parsers wrap their verdicts in other
+     * exceptions, and wrap I/O failures in their own, so the whole cause chain is checked: a plain I/O failure
+     * (storing the parts, the upload folder) or an unknown failure stays 500.
      */
     private fun MultipartException.isMalformedRequest(): Boolean {
-        val rootCause = NestedExceptionUtils.getMostSpecificCause(this)
-        return rootCause === this ||
-            rootCause is FileUploadException ||
-            rootCause is MultipartStream.MalformedStreamException ||
-            rootCause is MultipartStream.IllegalBoundaryException
+        val seen = mutableSetOf<Throwable>()
+        val chain = generateSequence<Throwable>(this) { it.cause }.takeWhile(seen::add).toList()
+        val ioFailure = chain.any { it is IOException && !it.isParserVerdict() }
+        val clientError =
+            cause == null ||
+                chain.any { it.isParserVerdict() || it is InvalidFileNameException || it is IllegalArgumentException }
+        return clientError && !ioFailure
     }
+
+    private fun Throwable.isParserVerdict(): Boolean =
+        this is FileUploadException ||
+            this is MultipartStream.MalformedStreamException ||
+            this is MultipartStream.IllegalBoundaryException
 
     private fun ProblemDetail.addPathAndTimestamp(request: HttpServletRequest) {
         setProperty("path", request.requestURI)

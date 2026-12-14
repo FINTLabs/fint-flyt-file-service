@@ -5,6 +5,9 @@ import no.novari.ApplicationContextTest
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.core.io.ByteArrayResource
@@ -23,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper
 
 /**
  * Error statuses through a real Tomcat, which parses multipart and enforces the size limit. The app's limits are
- * scaled down to 1KB and a 32MB swallow size; [TomcatSwallowSizeTest] checks the default swallow size.
+ * scaled down to 16KB and a 32MB swallow size; [TomcatSwallowSizeTest] checks the default swallow size.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -31,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper
     properties = [
         "spring.kafka.admin.auto-create=false",
         "spring.kafka.listener.auto-startup=false",
-        "novari.flyt.file-service.max-request-size=1KB",
+        "novari.flyt.file-service.max-request-size=16KB",
         "novari.flyt.file-service.max-swallow-size=32MB",
     ],
 )
@@ -73,21 +76,26 @@ class ErrorStatusHttpTest(
     }
 
     @Test
-    fun `malformed multipart gives 400`() {
+    fun `multipart without boundary gives 400`() {
         val response = exchange(HttpMethod.POST, PATH, MediaType.MULTIPART_FORM_DATA, "no parts")
 
         assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
         assertProblemDetail(response, PATH)
     }
 
-    @Test
-    fun `truncated multipart gives 400`() {
-        val contentType = MediaType.parseMediaType("multipart/form-data;boundary=xyz")
-        val body = "--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\r\nabc"
+    @ParameterizedTest(name = "{0} gives 400")
+    @MethodSource("malformedMultipart")
+    fun `malformed multipart gives 400`(
+        case: String,
+        boundary: String,
+        body: String,
+    ) {
+        val contentType = MediaType.parseMediaType("multipart/form-data;boundary=$boundary")
 
-        val response = exchange(HttpMethod.POST, PATH, contentType, body)
+        val response = exchange(HttpMethod.POST, PATH, contentType, body.toByteArray(Charsets.ISO_8859_1))
 
         assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertProblemDetail(response, PATH)
     }
 
     @Test
@@ -199,6 +207,33 @@ class ErrorStatusHttpTest(
     )
 
     private companion object {
+        // Tomcat's multipart buffer holds a boundary of up to about 4090 characters.
+        val longBoundary = "x".repeat(4100)
+
+        @JvmStatic
+        fun malformedMultipart() =
+            listOf(
+                Arguments.of("truncated body", "b", "--b\r\n${filePart("filename=\"a.pdf\"")}abc"),
+                Arguments.of(
+                    "too long boundary",
+                    longBoundary,
+                    "--$longBoundary\r\n${filePart("filename=\"a.pdf\"")}abc",
+                ),
+                Arguments.of("NUL in file name", "b", "--b\r\n${filePart("filename=\"a\u0000.pdf\"")}abc\r\n--b--\r\n"),
+                Arguments.of(
+                    "bad encoded file name",
+                    "b",
+                    "--b\r\n${filePart("filename=\"=?UTF-8?Q?a=ZZ?=\"")}abc\r\n--b--\r\n",
+                ),
+                Arguments.of(
+                    "bad extended file name",
+                    "b",
+                    "--b\r\n${filePart("filename*=UTF-8''%ZZ")}abc\r\n--b--\r\n",
+                ),
+            )
+
+        private fun filePart(fileName: String) = "Content-Disposition: form-data; name=\"file\"; $fileName\r\n\r\n"
+
         const val PATH = "/api/intern-klient/filer"
         const val METADATA =
             """{"name":"a.pdf","sourceApplicationId":1,"sourceApplicationInstanceId":"instance"}"""
