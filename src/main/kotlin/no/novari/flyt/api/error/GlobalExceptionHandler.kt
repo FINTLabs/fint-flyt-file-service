@@ -5,6 +5,9 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
 import no.novari.flyt.files.domain.exception.FileNotFoundException
 import no.novari.flyt.files.domain.exception.FileStorageException
+import org.apache.tomcat.util.http.fileupload.FileUploadException
+import org.apache.tomcat.util.http.fileupload.MultipartStream
+import org.springframework.core.NestedExceptionUtils
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
@@ -52,9 +55,19 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         return buildResponse(HttpStatus.NOT_FOUND, "File not found", request)
     }
 
-    // MultipartException is a multipart request the client formed wrongly. Its subclass
-    // MaxUploadSizeExceededException still gets 413 from the base class.
-    @ExceptionHandler(IllegalArgumentException::class, ConstraintViolationException::class, MultipartException::class)
+    // Its subclass MaxUploadSizeExceededException still gets 413 from the base class.
+    @ExceptionHandler(MultipartException::class)
+    fun handleMultipart(
+        exception: MultipartException,
+        request: HttpServletRequest,
+    ): ResponseEntity<ProblemDetail> =
+        if (exception.isMalformedRequest()) {
+            handleBadRequest(exception, request)
+        } else {
+            handleUnexpectedException(exception, request)
+        }
+
+    @ExceptionHandler(IllegalArgumentException::class, ConstraintViolationException::class)
     fun handleBadRequest(
         exception: Exception,
         request: HttpServletRequest,
@@ -106,6 +119,18 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         problemDetail.title = status.reasonPhrase
         problemDetail.addPathAndTimestamp(request)
         return ResponseEntity.status(status).body(problemDetail)
+    }
+
+    /**
+     * True when the multipart parser rejected the request body itself. A failure to store the parts,
+     * such as a full disk or a missing upload folder, ends in a plain IOException and stays 500.
+     */
+    private fun MultipartException.isMalformedRequest(): Boolean {
+        val rootCause = NestedExceptionUtils.getMostSpecificCause(this)
+        return rootCause === this ||
+            rootCause is FileUploadException ||
+            rootCause is MultipartStream.MalformedStreamException ||
+            rootCause is MultipartStream.IllegalBoundaryException
     }
 
     private fun ProblemDetail.addPathAndTimestamp(request: HttpServletRequest) {

@@ -3,6 +3,7 @@ package no.novari.flyt.api.error
 import no.novari.Application
 import no.novari.ApplicationContextTest
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.util.LinkedMultiValueMap
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -27,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper
         "spring.kafka.admin.auto-create=false",
         "spring.kafka.listener.auto-startup=false",
         "novari.flyt.file-service.max-request-size=1KB",
+        "novari.flyt.file-service.max-swallow-size=32MB",
     ],
 )
 @ActiveProfiles("local-staging")
@@ -37,12 +40,18 @@ class ErrorStatusHttpTest(
     private val restClient = RestClient.builder().requestFactory(HttpComponentsClientHttpRequestFactory()).build()
 
     @Test
-    fun `file far above the limit gives 413`() {
+    fun `file above the limit gives 413`() {
         // Over localhost, socket buffers hold a few MB, so a smaller file would hide a closed connection.
-        val response = postMultipart(metadata = METADATA, file = ByteArray(64 * 1024 * 1024) { 1 })
+        val response = postMultipart(metadata = METADATA, file = ByteArray(16 * 1024 * 1024) { 1 })
 
         assertThat(response.status).isEqualTo(HttpStatus.CONTENT_TOO_LARGE)
         assertProblemDetail(response, PATH)
+    }
+
+    @Test
+    fun `body above the swallow size gets a closed connection`() {
+        assertThatThrownBy { postMultipart(metadata = METADATA, file = ByteArray(64 * 1024 * 1024) { 1 }) }
+            .isInstanceOf(ResourceAccessException::class.java)
     }
 
     @Test
@@ -66,6 +75,16 @@ class ErrorStatusHttpTest(
 
         assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
         assertProblemDetail(response, PATH)
+    }
+
+    @Test
+    fun `truncated multipart gives 400`() {
+        val contentType = MediaType.parseMediaType("multipart/form-data;boundary=xyz")
+        val body = "--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\r\nabc"
+
+        val response = exchange(HttpMethod.POST, PATH, contentType, body)
+
+        assertThat(response.status).isEqualTo(HttpStatus.BAD_REQUEST)
     }
 
     @Test
