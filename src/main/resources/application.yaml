@@ -5,16 +5,18 @@ novari:
   flyt:
     file-service:
       max-request-size: 1024MB
+      # Tomcat rejects a too large upload before reading it, then reads at most this much of the body so the
+      # client gets 413. A larger body gets a closed connection. 1536MB covers the largest gateway limit (1024MB)
+      # and bounds what a rejected upload can cost. Tomcat takes an int: 2048MB or more overflows to no limit.
+      max-swallow-size: 1536MB
     security:
       internal-client:
         # Other FLYT services call file-service with its own client (fint-flyt-file-oauth2-client).
         authorized-client-ids: ${fint.sso.client-id}
 
 server:
-  error:
-    include-message: always
   tomcat:
-    max-swallow-size: ${novari.flyt.file-service.max-request-size}
+    max-swallow-size: ${novari.flyt.file-service.max-swallow-size}
     max-http-form-post-size: ${novari.flyt.file-service.max-request-size}
 
 spring:

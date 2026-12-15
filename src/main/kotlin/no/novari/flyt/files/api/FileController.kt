@@ -20,6 +20,7 @@ import org.springframework.web.context.request.NativeWebRequest
 import org.springframework.web.context.request.async.CallableProcessingInterceptor
 import org.springframework.web.context.request.async.WebAsyncUtils
 import org.springframework.web.multipart.MultipartFile
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.json.JsonMapper
@@ -79,6 +80,9 @@ class FileController(
         @RequestPart("metadata") @Valid metadata: MultipartFileMetadata,
         @RequestPart("file") file: MultipartFile,
     ): UUID {
+        if (file.isEmpty) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty")
+        }
         val fileId = UUID.randomUUID()
         return fileService.put(fileId, metadata.toFilePayload(file))
     }

@@ -76,6 +76,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.kafka:spring-kafka-test")
+    // The gateways call file-service with Apache HttpClient; the error tests use the same transport.
+    testImplementation("org.apache.httpcomponents.client5:httpclient5")
     testImplementation(libs.mockito.kotlin)
 }
 
